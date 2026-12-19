@@ -33,6 +33,11 @@
         <button id="prepareBtn">Prepare Round (Commit HMAC)</button>
     </div>
 
+    <div class="row">
+        <input id="customMovesInput" type="text" placeholder="Rock, Paper, Scissors, Lizard, Spock" style="flex:1; min-width:260px;" />
+        <button id="saveCustomMovesBtn" class="secondary">Save Custom Moves</button>
+    </div>
+
     <div class="panel">
         <span class="label">Step 1 — Server Commitment (shown BEFORE your move):</span>
         <div id="commitHmac">Click "Prepare Round" to generate HMAC-SHA256 commitment.</div>
@@ -63,6 +68,7 @@
 
     const movesContainer = document.getElementById('movesContainer');
     const commitHmacEl = document.getElementById('commitHmac');
+    const customMovesInput = document.getElementById('customMovesInput');
     const resultPanel = document.getElementById('resultPanel');
     const resultText = document.getElementById('resultText');
     const revealMove = document.getElementById('revealMove');
@@ -81,10 +87,19 @@
         });
     }
 
+    function resetRoundUi(message) {
+        currentRoundId = null;
+        commitHmacEl.textContent = message;
+        resultPanel.classList.add('hidden');
+        verifyStatus.textContent = '';
+        renderMoves(false);
+    }
+
     async function loadMoves() {
         const res = await fetch('/api/moves');
         const data = await res.json();
         currentMoves = data.moves;
+        customMovesInput.value = currentMoves.join(', ');
         renderMoves(false);
     }
 
@@ -101,10 +116,28 @@
             return;
         }
         currentMoves = data.moves;
-        currentRoundId = null;
-        commitHmacEl.textContent = 'Moves updated. Click "Prepare Round" to commit HMAC.';
-        resultPanel.classList.add('hidden');
-        renderMoves(false);
+        customMovesInput.value = currentMoves.join(', ');
+        resetRoundUi('Moves updated. Click "Prepare Round" to commit HMAC.');
+    };
+
+    document.getElementById('saveCustomMovesBtn').onclick = async () => {
+        const moves = customMovesInput.value
+            .split(',')
+            .map(m => m.trim())
+            .filter(Boolean);
+        const res = await fetch('/api/moves', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ moves })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            alert(data.error || 'Invalid moves list');
+            return;
+        }
+        currentMoves = data.moves;
+        customMovesInput.value = currentMoves.join(', ');
+        resetRoundUi('Custom moves saved. Click "Prepare Round" to commit HMAC.');
     };
 
     document.getElementById('prepareBtn').onclick = async () => {
