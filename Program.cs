@@ -1,139 +1,158 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 
 var builder = WebApplication.CreateBuilder(args);
-
-var port = Environment.GetEnvironmentVariable("PORT") ?? "8080";
-builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
-
 var app = builder.Build();
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
-var pendingRounds = new Dictionary<string, PendingRound>();
-var lockObj = new object();
-
-app.MapPost("/api/round/prepare", (PrepareRoundRequest req) =>
+string[] baseMoves =
 {
-    var moves = NormalizeMoves(req.Moves);
-    if (moves.Count < 3 || moves.Count % 2 == 0)
+    "Rock", "Paper", "Scissors", "Lizard", "Spock",
+    "Fire", "Water", "Lightning", "Shield", "Blade",
+    "Meteor", "Frost", "Gravity", "Echo", "Nova",
+    "Titan", "Pulse", "Phantom", "Quake", "Vortex"
+};
+
+string[] prefixes =
+{
+    "Solar", "Lunar", "Cosmic", "Shadow", "Crystal",
+    "Iron", "Thunder", "Storm", "Void", "Ember",
+    "Astral", "Prism", "Obsidian", "Radiant", "Frost"
+};
+
+string[] GenerateMoves(int count)
+{
+    var list = new List<string>(count);
+    for (int i = 0; i < count; i++)
     {
-        return Results.BadRequest(new { error = "Moves count must be an odd number >= 3." });
+        if (i < baseMoves.Length)
+        {
+            list.Add(baseMoves[i]);
+        }
+        else
+        {
+            int p = ((i - baseMoves.Length) / baseMoves.Length) % prefixes.Length;
+            int b = (i - baseMoves.Length) % baseMoves.Length;
+            list.Add($"{prefixes[p]} {baseMoves[b]}");
+        }
+    }
+    return list.ToArray();
+}
+
+string ComputeHmac(string keyHex, string message)
+{
+    byte[] keyBytes = Convert.FromHexString(keyHex);
+    byte[] messageBytes = Encoding.UTF8.GetBytes(message);
+    using var hmac = new HMACSHA256(keyBytes);
+    return Convert.ToHexString(hmac.ComputeHash(messageBytes)).ToLowerInvariant();
+}
+
+string GetResult(int playerIndex, int computerIndex, int total)
+{
+    if (playerIndex == computerIndex) return "Draw";
+    int half = total / 2;
+    int diff = (playerIndex - computerIndex + total) % total;
+    return diff <= half ? "Win" : "Lose";
+}
+
+var currentMoves = GenerateMoves(5);
+var rounds = new ConcurrentDictionary<string, RoundState>();
+
+app.MapGet("/api/moves", () => Results.Ok(new { moves = currentMoves }));
+
+app.MapPost("/api/moves", (MovesRequest req) =>
+{
+    if (req.Moves is not null && req.Moves.Length >= 3 && req.Moves.Length % 2 == 1)
+    {
+        currentMoves = req.Moves
+            .Select(m => m.Trim())
+            .Where(m => !string.IsNullOrWhiteSpace(m))
+            .Distinct()
+            .ToArray();
+
+        if (currentMoves.Length < 3 || currentMoves.Length % 2 == 0)
+        {
+            return Results.BadRequest(new { error = "Provide an odd number of unique moves (>= 3)." });
+        }
+
+        return Results.Ok(new { moves = currentMoves });
     }
 
-    int computerIndex = RandomNumberGenerator.GetInt32(moves.Count);
-    string computerMove = moves[computerIndex];
+    if (req.Count.HasValue && req.Count.Value >= 3 && req.Count.Value % 2 == 1)
+    {
+        currentMoves = GenerateMoves(req.Count.Value);
+        return Results.Ok(new { moves = currentMoves });
+    }
+
+    return Results.BadRequest(new { error = "Provide an odd count >= 3 or odd list of moves." });
+});
+
+app.MapPost("/api/round/prepare", () =>
+{
+    int computerIndex = RandomNumberGenerator.GetInt32(currentMoves.Length);
+    string computerMove = currentMoves[computerIndex];
+    byte[] keyBytes = RandomNumberGenerator.GetBytes(32);
+    string keyHex = Convert.ToHexString(keyBytes).ToLowerInvariant();
+    string hmacHex = ComputeHmac(keyHex, computerMove);
     string roundId = Guid.NewGuid().ToString("N");
 
-    byte[] secretBytes = RandomNumberGenerator.GetBytes(32);
-    string secretHex = Convert.ToHexString(secretBytes);
-
-    string payload = $"{roundId}:{computerMove}:{secretHex}";
-    string hmacHex = ComputeHmacSha256(payload, secretHex);
-
-    var round = new PendingRound(roundId, moves, computerIndex, computerMove, secretHex, hmacHex);
-    lock (lockObj)
-    {
-        pendingRounds[roundId] = round;
-    }
+    rounds[roundId] = new RoundState(computerIndex, computerMove, keyHex, hmacHex, currentMoves.ToArray());
 
     return Results.Ok(new
     {
         roundId,
         hmac = hmacHex,
-        payloadFormat = "roundId:computerMove:secret"
+        moves = currentMoves
     });
 });
 
-app.MapPost("/api/round/play", (PlayRoundRequest req) =>
+app.MapPost("/api/round/play", (PlayRequest req) =>
 {
-    PendingRound? round;
-    lock (lockObj)
+    if (!rounds.TryRemove(req.RoundId, out var round))
     {
-        if (!pendingRounds.TryGetValue(req.RoundId, out round))
-        {
-            return Results.NotFound(new { error = "Round not found or already finished." });
-        }
-        pendingRounds.Remove(req.RoundId);
+        return Results.BadRequest(new { error = "Invalid or already completed round." });
     }
 
-    var moves = round.Moves;
-    int userIndex = moves.FindIndex(m => string.Equals(m, req.UserMove, StringComparison.Ordinal));
-    if (userIndex < 0)
+    int playerIndex = Array.IndexOf(round.Moves, req.PlayerMove);
+    if (playerIndex == -1)
     {
-        return Results.BadRequest(new { error = "Invalid move selected." });
+        return Results.BadRequest(new { error = "Invalid move." });
     }
 
-    string outcome = GetOutcome(userIndex, round.ComputerIndex, moves.Count);
-    string payload = $"{round.RoundId}:{round.ComputerMove}:{round.SecretHex}";
+    string outcome = GetResult(playerIndex, round.ComputerIndex, round.Moves.Length);
+    string verifyHmac = ComputeHmac(round.KeyHex, round.ComputerMove);
 
     return Results.Ok(new
     {
-        roundId = round.RoundId,
-        userMove = moves[userIndex],
-        computerMove = round.ComputerMove,
         outcome,
-        secret = round.SecretHex,
+        playerMove = req.PlayerMove,
+        computerMove = round.ComputerMove,
+        key = round.KeyHex,
         hmac = round.HmacHex,
-        payload
+        verified = string.Equals(verifyHmac, round.HmacHex, StringComparison.OrdinalIgnoreCase)
     });
 });
 
-app.MapPost("/api/round/verify", (VerifyHmacRequest req) =>
+app.MapPost("/api/round/verify", (VerifyRequest req) =>
 {
-    var payload = req.Payload ?? "";
-    var secret = req.Secret ?? "";
-    var hmac = req.Hmac ?? "";
-
-    var key = Encoding.UTF8.GetBytes(secret);
-    using var h = new HMACSHA256(key);
-    var computed = Convert.ToHexString(h.ComputeHash(Encoding.UTF8.GetBytes(payload)));
-
-    var isValid = CryptographicOperations.FixedTimeEquals(
-        Encoding.UTF8.GetBytes(computed.ToLowerInvariant()),
-        Encoding.UTF8.GetBytes(hmac.Trim().ToLowerInvariant()));
-
-    return Results.Ok(new { valid = isValid, computedHmac = computed });
+    try
+    {
+        string computed = ComputeHmac(req.Key.Trim(), req.ComputerMove);
+        bool matches = string.Equals(computed, req.Hmac.Trim(), StringComparison.OrdinalIgnoreCase);
+        return Results.Ok(new { matches, computedHmac = computed });
+    }
+    catch
+    {
+        return Results.BadRequest(new { error = "Invalid hex key format." });
+    }
 });
+
 app.Run();
 
-static List<string> NormalizeMoves(List<string>? moves)
-{
-    if (moves is null) return [];
-    return moves
-        .Select(m => m?.Trim() ?? string.Empty)
-        .Where(m => !string.IsNullOrWhiteSpace(m))
-        .ToList();
-}
-
-static string GetOutcome(int userIdx, int compIdx, int n)
-{
-    if (userIdx == compIdx) return "draw";
-
-    int half = n / 2;
-    int diff = (compIdx - userIdx + n) % n;
-    return diff <= half ? "win" : "lose";
-}
-
-static string ComputeHmacSha256(string message, string key)
-{
-    byte[] keyBytes = Encoding.UTF8.GetBytes(key);
-    byte[] msgBytes = Encoding.UTF8.GetBytes(message);
-    byte[] hash = HMACSHA256.HashData(keyBytes, msgBytes);
-    return Convert.ToHexString(hash);
-}
-
-record PrepareRoundRequest(List<string>? Moves);
-record PlayRoundRequest(string RoundId, string UserMove);
-record VerifyHmacRequest(string Payload, string Secret, string Hmac);
-record PendingRound(
-    string RoundId,
-    List<string> Moves,
-    int ComputerIndex,
-    string ComputerMove,
-    string SecretHex,
-    string HmacHex
-);
-
+record RoundState(int ComputerIndex, string ComputerMove, string KeyHex, string HmacHex, string[] Moves);
+record MovesRequest(int? Count, string[]? Moves);
+record PlayRequest(string RoundId, string PlayerMove);
+record VerifyRequest(string Key, string ComputerMove, string Hmac);
