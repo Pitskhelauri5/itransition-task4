@@ -1,81 +1,168 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="icon" href="data:,">
-  <title>RPS HMAC Arena</title>
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-  <link rel="stylesheet" href="style.css">
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>RPS HMAC Arena</title>
+    <style>
+        body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 24px; }
+        .container { max-width: 900px; margin: 0 auto; background: #1e293b; border-radius: 12px; padding: 24px; box-shadow: 0 10px 30px rgba(0,0,0,0.4); }
+        h1 { margin-top: 0; font-size: 1.6rem; }
+        .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 16px; }
+        button { background: #3b82f6; color: #fff; border: none; border-radius: 8px; padding: 10px 16px; cursor: pointer; font-weight: 600; }
+        button:hover { background: #2563eb; }
+        button:disabled { background: #475569; cursor: not-allowed; }
+        button.secondary { background: #334155; }
+        input { background: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 8px; padding: 9px 12px; }
+        .panel { background: #0f172a; border: 1px solid #334155; border-radius: 10px; padding: 14px; margin-top: 14px; word-break: break-all; }
+        .moves-grid { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+        .label { color: #94a3b8; font-size: 0.85rem; margin-bottom: 4px; display: block; }
+        .ok { color: #4ade80; font-weight: 700; }
+        .bad { color: #f87171; font-weight: 700; }
+        .hidden { display: none; }
+    </style>
 </head>
-<body class="bg-dark text-light py-4">
-  <main class="container" style="max-width: 960px;">
-    <div id="battleBanner" class="alert alert-info d-none mb-3"></div>
+<body>
+<div class="container">
+    <h1>RPS HMAC Arena</h1>
 
-    <div class="d-flex justify-content-between align-items-center mb-3">
-      <div>
-        <h1 class="h3 mb-0">Rock · Paper · Scissors</h1>
-        <div class="small text-secondary">Commit-Reveal HMAC Verification · Intransitive Arena</div>
-      </div>
-      <button id="openSettingsBtn" data-bs-toggle="modal" data-bs-target="#settingsModal" class="btn btn-outline-light" type="button">Settings (Moves &amp; Order)</button>
+    <div class="row">
+        <label class="label" style="margin:0;">Move Count (odd ≥ 3):</label>
+        <input id="moveCountInput" type="number" min="3" step="2" value="5" style="width:80px;" />
+        <button id="applyCountBtn" class="secondary">Generate Nice Moves</button>
+        <button id="prepareBtn">Prepare Round (Commit HMAC)</button>
     </div>
 
-    <div class="card mb-3">
-      <div class="card-body d-flex justify-content-between align-items-center gap-3">
-        <div>
-          <div class="fw-semibold mb-1">1. Round Setup</div>
-          <div id="roundInfo" class="small text-secondary font-monospace">Click "New / Prepare Round" to start.</div>
+    <div class="panel">
+        <span class="label">Step 1 — Server Commitment (shown BEFORE your move):</span>
+        <div id="commitHmac">Click "Prepare Round" to generate HMAC-SHA256 commitment.</div>
+    </div>
+
+    <div class="panel">
+        <span class="label">Step 2 — Choose Your Move:</span>
+        <div id="movesContainer" class="moves-grid"></div>
+    </div>
+
+    <div id="resultPanel" class="panel hidden">
+        <span class="label">Step 3 — Result &amp; Reveal:</span>
+        <div id="resultText" style="font-size:1.1rem; margin-bottom:8px;"></div>
+        <div><span class="label">Computer Move:</span> <span id="revealMove"></span></div>
+        <div style="margin-top:6px;"><span class="label">Secret Key (hex):</span> <span id="revealKey"></span></div>
+        <div style="margin-top:6px;"><span class="label">Committed HMAC:</span> <span id="revealHmac"></span></div>
+        <div class="row" style="margin-top:12px; margin-bottom:0;">
+            <button id="verifyBtn">Verify Fairness</button>
+            <span id="verifyStatus"></span>
         </div>
-        <button id="prepareBtn" class="btn btn-primary" type="button">New / Prepare Round</button>
-      </div>
     </div>
-
-    <div class="card mb-3">
-      <div class="card-body">
-        <div class="fw-semibold mb-2">2. Choose Move</div>
-        <div id="movesContainer" class="d-flex flex-wrap gap-2 mb-3"></div>
-        <div id="movesButtons" class="d-flex flex-wrap gap-2 mb-3"></div>
-        <div id="resultBox" class="alert alert-secondary mb-0">No round played yet.</div>
-      </div>
-    </div>
-
-    <div class="card mb-3">
-      <div class="card-body">
-        <div class="fw-semibold mb-2">3. Verify HMAC</div>
-        <div class="row g-2 mb-2">
-          <div class="col-md-4"><input id="verifyPayload" class="form-control form-control-sm" placeholder="Payload"></div>
-          <div class="col-md-4"><input id="verifySecret" class="form-control form-control-sm" placeholder="Secret"></div>
-          <div class="col-md-4"><input id="verifyHmac" class="form-control form-control-sm" placeholder="HMAC"></div>
-        </div>
-        <button id="verifyBtn" class="btn btn-success btn-sm" type="button">Verify Fairness</button>
-        <div id="verifyResult" class="small mt-2"></div>
-      </div>
-    </div>
-  </main>
-
-  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-  <script src="app.js"></script>
-<div class="modal fade" id="settingsModal" tabindex="-1" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered">
-    <div class="modal-content bg-dark text-light border-secondary">
-      <div class="modal-header border-secondary">
-        <h5 class="modal-title">Moves &amp; Order Settings</h5>
-        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-      </div>
-      <div class="modal-body">
-        <ul id="movesList" class="list-group mb-3"></ul>
-        <div class="d-flex gap-2 mb-2">
-          <button id="addMoveBtn" type="button" class="btn btn-outline-light btn-sm">+ Add Move</button>
-          <button id="resetDefaultBtn" type="button" class="btn btn-outline-secondary btn-sm">Reset Default</button>
-        </div>
-        <div id="settingsError" class="small text-danger"></div>
-      </div>
-      <div class="modal-footer border-secondary">
-        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
-        <button id="saveSettingsBtn" type="button" class="btn btn-primary btn-sm">Save &amp; New Round</button>
-      </div>
-    </div>
-  </div>
 </div>
+
+<script>
+    let currentRoundId = null;
+    let currentMoves = [];
+    let lastReveal = null;
+
+    const movesContainer = document.getElementById('movesContainer');
+    const commitHmacEl = document.getElementById('commitHmac');
+    const resultPanel = document.getElementById('resultPanel');
+    const resultText = document.getElementById('resultText');
+    const revealMove = document.getElementById('revealMove');
+    const revealKey = document.getElementById('revealKey');
+    const revealHmac = document.getElementById('revealHmac');
+    const verifyStatus = document.getElementById('verifyStatus');
+
+    function renderMoves(enabled) {
+        movesContainer.innerHTML = '';
+        currentMoves.forEach(move => {
+            const btn = document.createElement('button');
+            btn.textContent = move;
+            btn.disabled = !enabled;
+            btn.onclick = () => playMove(move);
+            movesContainer.appendChild(btn);
+        });
+    }
+
+    async function loadMoves() {
+        const res = await fetch('/api/moves');
+        const data = await res.json();
+        currentMoves = data.moves;
+        renderMoves(false);
+    }
+
+    document.getElementById('applyCountBtn').onclick = async () => {
+        const count = parseInt(document.getElementById('moveCountInput').value, 10);
+        const res = await fetch('/api/moves', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ count })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            alert(data.error || 'Invalid move count');
+            return;
+        }
+        currentMoves = data.moves;
+        currentRoundId = null;
+        commitHmacEl.textContent = 'Moves updated. Click "Prepare Round" to commit HMAC.';
+        resultPanel.classList.add('hidden');
+        renderMoves(false);
+    };
+
+    document.getElementById('prepareBtn').onclick = async () => {
+        const res = await fetch('/api/round/prepare', { method: 'POST' });
+        const data = await res.json();
+        currentRoundId = data.roundId;
+        currentMoves = data.moves;
+        commitHmacEl.textContent = data.hmac;
+        resultPanel.classList.add('hidden');
+        verifyStatus.textContent = '';
+        renderMoves(true);
+    };
+
+    async function playMove(playerMove) {
+        if (!currentRoundId) return;
+        const res = await fetch('/api/round/play', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ roundId: currentRoundId, playerMove })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            alert(data.error || 'Error playing round');
+            return;
+        }
+        currentRoundId = null;
+        renderMoves(false);
+        lastReveal = data;
+        resultText.textContent = `Outcome: ${data.outcome} (You: ${data.playerMove} vs Computer: ${data.computerMove})`;
+        revealMove.textContent = data.computerMove;
+        revealKey.textContent = data.key;
+        revealHmac.textContent = data.hmac;
+        verifyStatus.textContent = '';
+        resultPanel.classList.remove('hidden');
+    }
+
+    document.getElementById('verifyBtn').onclick = async () => {
+        if (!lastReveal) return;
+        const res = await fetch('/api/round/verify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                key: lastReveal.key,
+                computerMove: lastReveal.computerMove,
+                hmac: lastReveal.hmac
+            })
+        });
+        const data = await res.json();
+        if (data.matches) {
+            verifyStatus.className = 'ok';
+            verifyStatus.textContent = 'HMAC Verified — Fair Round';
+        } else {
+            verifyStatus.className = 'bad';
+            verifyStatus.textContent = 'HMAC Mismatch!';
+        }
+    };
+
+    loadMoves();
+</script>
 </body>
 </html>
