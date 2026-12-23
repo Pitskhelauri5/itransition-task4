@@ -6,7 +6,7 @@
     <title>RPS HMAC Arena</title>
     <style>
         body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 24px; }
-        .container { max-width: 920px; margin: 0 auto; background: #1e293b; border-radius: 12px; padding: 24px; box-shadow: 0 10px 30px rgba(0,0,0,0.4); }
+        .container { max-width: 980px; margin: 0 auto; background: #1e293b; border-radius: 12px; padding: 24px; box-shadow: 0 10px 30px rgba(0,0,0,0.4); }
         h1 { margin-top: 0; font-size: 1.6rem; }
         .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 16px; }
         button { background: #3b82f6; color: #fff; border: none; border-radius: 8px; padding: 10px 16px; cursor: pointer; font-weight: 600; }
@@ -21,10 +21,14 @@
         .ok { color: #4ade80; font-weight: 700; }
         .bad { color: #f87171; font-weight: 700; }
         .hidden { display: none; }
-        .editor-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+        .editor-layout { display: grid; grid-template-columns: 1fr 1.2fr; gap: 16px; margin-top: 12px; }
+        @media (max-width: 760px) { .editor-layout { grid-template-columns: 1fr; } }
+        .palette-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+        .palette-chip { background: #1e293b; border: 1px solid #475569; border-radius: 8px; padding: 7px 11px; cursor: grab; user-select: none; font-size: 0.9rem; }
+        .editor-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; min-height: 180px; padding: 8px; border: 1px dashed #475569; border-radius: 8px; }
         .editor-item { display: flex; gap: 8px; align-items: center; background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 8px 10px; }
         .drag-handle { cursor: grab; user-select: none; color: #94a3b8; font-weight: 700; padding: 0 4px; }
-        .editor-item.drag-over { outline: 2px solid #3b82f6; }
+        .drag-over { outline: 2px solid #3b82f6; }
     </style>
 </head>
 <body>
@@ -72,28 +76,45 @@
         <div class="row" style="justify-content:space-between;">
             <div>
                 <strong>Move Set Editor</strong>
-                <div class="label" style="margin:2px 0 0;">Drag rows to reorder moves (odd count ≥ 3, unique names).</div>
+                <div class="label" style="margin:2px 0 0;">Drag moves from Available Moves into Active Set, or drag rows to reorder (odd ≥ 3, unique).</div>
             </div>
             <div class="row" style="margin:0;">
-                <button id="addMoveBtn" class="secondary">+ Add Move</button>
                 <button id="saveEditorMovesBtn">Save &amp; Apply Moves</button>
             </div>
         </div>
-        <div id="editorList" class="editor-list"></div>
+
+        <div class="editor-layout">
+            <div>
+                <span class="label">Available Moves Library (drag to right)</span>
+                <div id="paletteList" class="palette-list"></div>
+            </div>
+            <div>
+                <span class="label">Active Move Set (drag to reorder / drop from left)</span>
+                <div id="editorList" class="editor-list"></div>
+            </div>
+        </div>
     </div>
 </div>
 
 <script>
+    const AVAILABLE_MOVES = [
+        'Rock', 'Paper', 'Scissors', 'Lizard', 'Spock',
+        'Fire', 'Water', 'Air', 'Earth', 'Lightning',
+        'Metal', 'Wood', 'Shield', 'Blade', 'Laser',
+        'Gravity', 'Shadow'
+    ];
+
     let currentRoundId = null;
     let currentMoves = [];
     let draftMoves = [];
     let lastReveal = null;
-    let dragIndex = null;
+    let dragPayload = null;
 
     const arenaView = document.getElementById('arenaView');
     const editorView = document.getElementById('editorView');
     const arenaTabBtn = document.getElementById('arenaTabBtn');
     const editorTabBtn = document.getElementById('editorTabBtn');
+    const paletteList = document.getElementById('paletteList');
     const editorList = document.getElementById('editorList');
     const movesContainer = document.getElementById('movesContainer');
     const commitHmacEl = document.getElementById('commitHmac');
@@ -112,12 +133,59 @@
         arenaTabBtn.className = isEditor ? 'secondary' : '';
         if (isEditor) {
             draftMoves = [...currentMoves];
+            renderPalette();
             renderEditorList();
         }
     }
 
     arenaTabBtn.onclick = () => setTab('arena');
     editorTabBtn.onclick = () => setTab('editor');
+
+    function renderPalette() {
+        paletteList.innerHTML = '';
+        AVAILABLE_MOVES.forEach(name => {
+            const chip = document.createElement('div');
+            chip.className = 'palette-chip';
+            chip.textContent = name;
+            chip.draggable = true;
+            chip.ondragstart = () => { dragPayload = { source: 'palette', name }; };
+            chip.onclick = () => {
+                if (!draftMoves.some(m => m.toLowerCase() === name.toLowerCase())) {
+                    draftMoves.push(name);
+                    renderEditorList();
+                }
+            };
+            paletteList.appendChild(chip);
+        });
+    }
+
+    function insertIntoDraft(targetIdx) {
+        if (!dragPayload) return;
+        if (dragPayload.source === 'palette') {
+            const exists = draftMoves.some(m => m.toLowerCase() === dragPayload.name.toLowerCase());
+            if (!exists) {
+                const pos = targetIdx === null ? draftMoves.length : targetIdx;
+                draftMoves.splice(pos, 0, dragPayload.name);
+            }
+        } else if (dragPayload.source === 'active') {
+            const fromIdx = dragPayload.index;
+            const toIdx = targetIdx === null ? draftMoves.length - 1 : targetIdx;
+            if (fromIdx !== toIdx) {
+                const [moved] = draftMoves.splice(fromIdx, 1);
+                draftMoves.splice(toIdx, 0, moved);
+            }
+        }
+        dragPayload = null;
+        renderEditorList();
+    }
+
+    editorList.ondragover = (e) => { e.preventDefault(); editorList.classList.add('drag-over'); };
+    editorList.ondragleave = () => editorList.classList.remove('drag-over');
+    editorList.ondrop = (e) => {
+        e.preventDefault();
+        editorList.classList.remove('drag-over');
+        if (e.target === editorList) insertIntoDraft(null);
+    };
 
     function renderEditorList() {
         editorList.innerHTML = '';
@@ -126,17 +194,14 @@
             row.className = 'editor-item';
             row.draggable = true;
 
-            row.ondragstart = () => { dragIndex = idx; };
+            row.ondragstart = () => { dragPayload = { source: 'active', index: idx }; };
             row.ondragover = (e) => { e.preventDefault(); row.classList.add('drag-over'); };
             row.ondragleave = () => row.classList.remove('drag-over');
             row.ondrop = (e) => {
                 e.preventDefault();
+                e.stopPropagation();
                 row.classList.remove('drag-over');
-                if (dragIndex === null || dragIndex === idx) return;
-                const [moved] = draftMoves.splice(dragIndex, 1);
-                draftMoves.splice(idx, 0, moved);
-                dragIndex = null;
-                renderEditorList();
+                insertIntoDraft(idx);
             };
 
             const handle = document.createElement('span');
@@ -161,11 +226,6 @@
             editorList.appendChild(row);
         });
     }
-
-    document.getElementById('addMoveBtn').onclick = () => {
-        draftMoves.push(`Move ${draftMoves.length + 1}`);
-        renderEditorList();
-    };
 
     document.getElementById('saveEditorMovesBtn').onclick = async () => {
         const cleaned = draftMoves.map(m => m.trim()).filter(Boolean);
