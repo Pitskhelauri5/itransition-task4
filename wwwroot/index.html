@@ -6,13 +6,14 @@
     <title>RPS HMAC Arena</title>
     <style>
         body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 24px; }
-        .container { max-width: 900px; margin: 0 auto; background: #1e293b; border-radius: 12px; padding: 24px; box-shadow: 0 10px 30px rgba(0,0,0,0.4); }
+        .container { max-width: 920px; margin: 0 auto; background: #1e293b; border-radius: 12px; padding: 24px; box-shadow: 0 10px 30px rgba(0,0,0,0.4); }
         h1 { margin-top: 0; font-size: 1.6rem; }
         .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 16px; }
         button { background: #3b82f6; color: #fff; border: none; border-radius: 8px; padding: 10px 16px; cursor: pointer; font-weight: 600; }
         button:hover { background: #2563eb; }
         button:disabled { background: #475569; cursor: not-allowed; }
         button.secondary { background: #334155; }
+        button.danger { background: #7f1d1d; }
         input { background: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 8px; padding: 9px 12px; }
         .panel { background: #0f172a; border: 1px solid #334155; border-radius: 10px; padding: 14px; margin-top: 14px; word-break: break-all; }
         .moves-grid { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
@@ -20,61 +21,179 @@
         .ok { color: #4ade80; font-weight: 700; }
         .bad { color: #f87171; font-weight: 700; }
         .hidden { display: none; }
+        .editor-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+        .editor-item { display: flex; gap: 8px; align-items: center; background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 8px 10px; }
+        .drag-handle { cursor: grab; user-select: none; color: #94a3b8; font-weight: 700; padding: 0 4px; }
+        .editor-item.drag-over { outline: 2px solid #3b82f6; }
     </style>
 </head>
 <body>
 <div class="container">
-    <h1>RPS HMAC Arena</h1>
-
-    <div class="row">
-        <label class="label" style="margin:0;">Move Count (odd ≥ 3):</label>
-        <input id="moveCountInput" type="number" min="3" step="2" value="5" style="width:80px;" />
-        <button id="applyCountBtn" class="secondary">Generate Nice Moves</button>
-        <button id="prepareBtn">Prepare Round (Commit HMAC)</button>
-    </div>
-
-    <div class="row">
-        <input id="customMovesInput" type="text" placeholder="Rock, Paper, Scissors, Lizard, Spock" style="flex:1; min-width:260px;" />
-        <button id="saveCustomMovesBtn" class="secondary">Save Custom Moves</button>
-    </div>
-
-    <div class="panel">
-        <span class="label">Step 1 — Server Commitment (shown BEFORE your move):</span>
-        <div id="commitHmac">Click "Prepare Round" to generate HMAC-SHA256 commitment.</div>
-    </div>
-
-    <div class="panel">
-        <span class="label">Step 2 — Choose Your Move:</span>
-        <div id="movesContainer" class="moves-grid"></div>
-    </div>
-
-    <div id="resultPanel" class="panel hidden">
-        <span class="label">Step 3 — Result &amp; Reveal:</span>
-        <div id="resultText" style="font-size:1.1rem; margin-bottom:8px;"></div>
-        <div><span class="label">Computer Move:</span> <span id="revealMove"></span></div>
-        <div style="margin-top:6px;"><span class="label">Secret Key (hex):</span> <span id="revealKey"></span></div>
-        <div style="margin-top:6px;"><span class="label">Committed HMAC:</span> <span id="revealHmac"></span></div>
-        <div class="row" style="margin-top:12px; margin-bottom:0;">
-            <button id="verifyBtn">Verify Fairness</button>
-            <span id="verifyStatus"></span>
+    <div class="row" style="justify-content:space-between;">
+        <h1 style="margin:0;">RPS HMAC Arena</h1>
+        <div class="row" style="margin:0;">
+            <button id="arenaTabBtn" class="secondary">Arena View</button>
+            <button id="editorTabBtn">Move Set Editor</button>
         </div>
+    </div>
+
+    <div id="arenaView">
+        <div class="row">
+            <label class="label" style="margin:0;">Move Count (odd ≥ 3):</label>
+            <input id="moveCountInput" type="number" min="3" step="2" value="5" style="width:80px;" />
+            <button id="applyCountBtn" class="secondary">Generate Nice Moves</button>
+            <button id="prepareBtn">Prepare Round (Commit HMAC)</button>
+        </div>
+
+        <div class="panel">
+            <span class="label">Step 1 — Server Commitment (shown BEFORE your move):</span>
+            <div id="commitHmac">Click "Prepare Round" to generate HMAC-SHA256 commitment.</div>
+        </div>
+
+        <div class="panel">
+            <span class="label">Step 2 — Choose Your Move:</span>
+            <div id="movesContainer" class="moves-grid"></div>
+        </div>
+
+        <div id="resultPanel" class="panel hidden">
+            <span class="label">Step 3 — Result &amp; Reveal:</span>
+            <div id="resultText" style="font-size:1.1rem; margin-bottom:8px;"></div>
+            <div><span class="label">Computer Move:</span> <span id="revealMove"></span></div>
+            <div style="margin-top:6px;"><span class="label">Secret Key (hex):</span> <span id="revealKey"></span></div>
+            <div style="margin-top:6px;"><span class="label">Committed HMAC:</span> <span id="revealHmac"></span></div>
+            <div class="row" style="margin-top:12px; margin-bottom:0;">
+                <button id="verifyBtn">Verify Fairness</button>
+                <span id="verifyStatus"></span>
+            </div>
+        </div>
+    </div>
+
+    <div id="editorView" class="panel hidden">
+        <div class="row" style="justify-content:space-between;">
+            <div>
+                <strong>Move Set Editor</strong>
+                <div class="label" style="margin:2px 0 0;">Drag rows to reorder moves (odd count ≥ 3, unique names).</div>
+            </div>
+            <div class="row" style="margin:0;">
+                <button id="addMoveBtn" class="secondary">+ Add Move</button>
+                <button id="saveEditorMovesBtn">Save &amp; Apply Moves</button>
+            </div>
+        </div>
+        <div id="editorList" class="editor-list"></div>
     </div>
 </div>
 
 <script>
     let currentRoundId = null;
     let currentMoves = [];
+    let draftMoves = [];
     let lastReveal = null;
+    let dragIndex = null;
 
+    const arenaView = document.getElementById('arenaView');
+    const editorView = document.getElementById('editorView');
+    const arenaTabBtn = document.getElementById('arenaTabBtn');
+    const editorTabBtn = document.getElementById('editorTabBtn');
+    const editorList = document.getElementById('editorList');
     const movesContainer = document.getElementById('movesContainer');
     const commitHmacEl = document.getElementById('commitHmac');
-    const customMovesInput = document.getElementById('customMovesInput');
     const resultPanel = document.getElementById('resultPanel');
     const resultText = document.getElementById('resultText');
     const revealMove = document.getElementById('revealMove');
     const revealKey = document.getElementById('revealKey');
     const revealHmac = document.getElementById('revealHmac');
     const verifyStatus = document.getElementById('verifyStatus');
+
+    function setTab(mode) {
+        const isEditor = mode === 'editor';
+        editorView.classList.toggle('hidden', !isEditor);
+        arenaView.classList.toggle('hidden', isEditor);
+        editorTabBtn.className = isEditor ? '' : 'secondary';
+        arenaTabBtn.className = isEditor ? 'secondary' : '';
+        if (isEditor) {
+            draftMoves = [...currentMoves];
+            renderEditorList();
+        }
+    }
+
+    arenaTabBtn.onclick = () => setTab('arena');
+    editorTabBtn.onclick = () => setTab('editor');
+
+    function renderEditorList() {
+        editorList.innerHTML = '';
+        draftMoves.forEach((name, idx) => {
+            const row = document.createElement('div');
+            row.className = 'editor-item';
+            row.draggable = true;
+
+            row.ondragstart = () => { dragIndex = idx; };
+            row.ondragover = (e) => { e.preventDefault(); row.classList.add('drag-over'); };
+            row.ondragleave = () => row.classList.remove('drag-over');
+            row.ondrop = (e) => {
+                e.preventDefault();
+                row.classList.remove('drag-over');
+                if (dragIndex === null || dragIndex === idx) return;
+                const [moved] = draftMoves.splice(dragIndex, 1);
+                draftMoves.splice(idx, 0, moved);
+                dragIndex = null;
+                renderEditorList();
+            };
+
+            const handle = document.createElement('span');
+            handle.className = 'drag-handle';
+            handle.textContent = '::';
+
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.value = name;
+            input.style.flex = '1';
+            input.oninput = (e) => { draftMoves[idx] = e.target.value; };
+
+            const delBtn = document.createElement('button');
+            delBtn.className = 'danger';
+            delBtn.textContent = 'Remove';
+            delBtn.onclick = () => {
+                draftMoves.splice(idx, 1);
+                renderEditorList();
+            };
+
+            row.append(handle, input, delBtn);
+            editorList.appendChild(row);
+        });
+    }
+
+    document.getElementById('addMoveBtn').onclick = () => {
+        draftMoves.push(`Move ${draftMoves.length + 1}`);
+        renderEditorList();
+    };
+
+    document.getElementById('saveEditorMovesBtn').onclick = async () => {
+        const cleaned = draftMoves.map(m => m.trim()).filter(Boolean);
+        if (cleaned.length < 3 || cleaned.length % 2 === 0) {
+            alert('Moves count must be an odd number ≥ 3.');
+            return;
+        }
+        const unique = new Set(cleaned.map(m => m.toLowerCase()));
+        if (unique.size !== cleaned.length) {
+            alert('Move names must be unique.');
+            return;
+        }
+
+        const res = await fetch('/api/moves', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ moves: cleaned })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            alert(data.error || 'Failed to save moves');
+            return;
+        }
+        currentMoves = data.moves;
+        draftMoves = [...currentMoves];
+        resetRoundUi('Custom move set saved via editor. Click "Prepare Round" to commit HMAC.');
+        setTab('arena');
+    };
 
     function renderMoves(enabled) {
         movesContainer.innerHTML = '';
@@ -99,7 +218,7 @@
         const res = await fetch('/api/moves');
         const data = await res.json();
         currentMoves = data.moves;
-        customMovesInput.value = currentMoves.join(', ');
+        draftMoves = [...currentMoves];
         renderMoves(false);
     }
 
@@ -116,28 +235,8 @@
             return;
         }
         currentMoves = data.moves;
-        customMovesInput.value = currentMoves.join(', ');
+        draftMoves = [...currentMoves];
         resetRoundUi('Moves updated. Click "Prepare Round" to commit HMAC.');
-    };
-
-    document.getElementById('saveCustomMovesBtn').onclick = async () => {
-        const moves = customMovesInput.value
-            .split(',')
-            .map(m => m.trim())
-            .filter(Boolean);
-        const res = await fetch('/api/moves', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ moves })
-        });
-        const data = await res.json();
-        if (!res.ok) {
-            alert(data.error || 'Invalid moves list');
-            return;
-        }
-        currentMoves = data.moves;
-        customMovesInput.value = currentMoves.join(', ');
-        resetRoundUi('Custom moves saved. Click "Prepare Round" to commit HMAC.');
     };
 
     document.getElementById('prepareBtn').onclick = async () => {
